@@ -11,7 +11,7 @@ import { json, startServer, wizardPayload, waitForFinish } from "./helpers";
  */
 type Call = { method: string; path: string; query: URLSearchParams; contentType: string; auth: string; body: string };
 const calls: Call[] = [];
-const state = { deployPolls: 0, sharedFlowDeployed: true, deployError: false, existing: new Set<string>() };
+const state = { deployPolls: 0, sharedFlowDeployed: true, deployError: false, existing: new Set<string>(), existingKvmEntry: false };
 
 const ORG = "/v1/organizations/test-org";
 const fake = http.createServer((req, res) => {
@@ -38,6 +38,13 @@ const fake = http.createServer((req, res) => {
       return reply(404, { error: { message: `Environment "${path.slice(1)}" not found` } });
     }
     if (method === "POST" && path === `${ORG}/apis`) return reply(200, { name: "shipment-api", revision: "7" });
+    if (method === "GET" && path === `${ORG}/apis/shipment-api`) return reply(404);
+    if (method === "GET" && path === `${ORG}/environments/eval/deployments`) return reply(200, { deployments: [] });
+    if (path.startsWith(`${ORG}/environments/eval/keyvaluemaps/`)) {
+      if (method === "GET" && path.includes("/entries/")) return state.existingKvmEntry ? reply(200, { name: "shipment-api" }) : reply(404);
+      if (method === "GET") return reply(200, { name: path.split("/").pop() });
+      if (method === "POST" && path.endsWith("/entries")) return reply(201);
+    }
     if (path === `${ORG}/apiproducts/shipment-product`) {
       if (method === "GET") return state.existing.has("product") ? reply(200, { name: "shipment-product", proxies: ["other-api"], environments: ["test"] }) : reply(404, { error: { message: "not found" } });
       if (method === "PUT") return reply(200);
@@ -89,6 +96,34 @@ describe("happy path (apigee provider, live calls against a fake Apigee)", () =>
     const created = await json(server.base, "/api/requests", { method: "POST", body: JSON.stringify(wizardPayload({ environment: "eval", ...overrides })) });
     return waitForFinish(server.base, created.body.data.id);
   };
+
+  const frameworkPayload = {
+    specContent: `openapi: 3.0.3\ninfo:\n  title: Test API\n  version: v1\npaths:\n  /items:\n    get:\n      responses:\n        '200':\n          description: OK\n`,
+    policies: { wizardSecurity: { approach: "framework", authenticationRules: [{ method: "GET", url: "/items", securityMechanism: "API Key" }], trafficEnabled: true, quota: "100", quotaUnit: "day", quotaConfiguration: { interval: "1" }, spike: "10", spikeUnit: "second", cors: true, corsConfiguration: { origins: "https://example.org", methods: "GET, OPTIONS", headers: "apikey", allowCredentials: false } } },
+  };
+
+  it("writes enabled framework settings under the proxy name", async () => {
+    const done = await submit(frameworkPayload);
+    assert.equal(done.status, "COMPLETED", done.logs.join("\n"));
+    const writes = calls.filter((call) => call.method === "POST" && call.path.includes("/keyvaluemaps/"));
+    assert.equal(writes.length, 4);
+    const byMap = new Map(writes.map((call) => [call.path.split("/").at(-2), JSON.parse(call.body)]));
+    assert.deepEqual(JSON.parse(byMap.get("KVM-Auth-Config").value), [{ method: "GET", url: "/items", securityMechanism: "VerifyAPI" }]);
+    assert.deepEqual(JSON.parse(byMap.get("KVM-Spike-Arrest-Config").value), { spike: { rate: "10ps" } });
+    assert.deepEqual(JSON.parse(byMap.get("KVM-Quota-Config").value), { quota: { allow: 100, interval: 1, timeunit: "day" } });
+    assert.equal(JSON.parse(byMap.get("KVM-CORS-Config").value).allowedOrigins, "https://example.org");
+    assert.ok(writes.every((call) => JSON.parse(call.body).name === "shipment-api"));
+  });
+
+  it("does not overwrite an existing framework KVM entry", async () => {
+    state.existingKvmEntry = true;
+    try {
+      const done = await submit(frameworkPayload);
+      assert.equal(done.status, "FAILED");
+      assert.ok(done.logs.some((line: string) => line.includes("will not be overwritten")));
+      assert.ok(!calls.some((call) => call.method === "POST" && call.path.endsWith("/apis")));
+    } finally { state.existingKvmEntry = false; }
+  });
 
   it("provisions new resources and deploys the proxy (all 9 steps)", async () => {
     const done = await submit();

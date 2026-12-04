@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Plus, Trash2 } from "lucide-react";
 
 type PolicyDetails = {
   enabled: boolean;
@@ -46,6 +48,7 @@ type PolicyConfig = {
     headers: string;
   };
   sharedFlows: SharedFlowSelection[];
+  sharedFlowEnabled?: boolean;
   sharedFlowMode: "existing" | "new";
   newSharedFlow: {
     name: string;
@@ -55,7 +58,12 @@ type PolicyConfig = {
 };
 
 type PolicyBuilderProps = {
+  previewContainer?: HTMLElement | null;
+  editorContainer?: HTMLElement | null;
   environment: string;
+  editing: boolean;
+  showPolicies?: boolean;
+  initialValues?: Record<string, unknown>;
   // Live shared flows per environment from the backend.
   sharedFlowsByEnvironment?: Record<string, string[]>;
   onChange: (config: PolicyConfig) => void;
@@ -220,14 +228,19 @@ function buildEndpointXml(config: PolicyConfig): string {
 }
 
 export default function PolicyBuilder({
+  previewContainer,
+  editorContainer,
   environment,
+  editing: isEditingPolicies,
+  showPolicies = true,
+  initialValues,
   sharedFlowsByEnvironment,
   onChange,
   onEditingChange,
   needsSaveAttention = false,
 }: PolicyBuilderProps) {
   const [config, setConfig] =
-    useState<PolicyConfig>(initialConfig);
+    useState<PolicyConfig>(() => ({ ...initialConfig, ...initialValues } as PolicyConfig));
 
   const [expanded, setExpanded] = useState<string[]>([]);
   const [selectedExistingFlow, setSelectedExistingFlow] =
@@ -236,17 +249,24 @@ export default function PolicyBuilder({
     useState<SharedFlowPlacement>("Proxy Endpoint Request PreFlow");
   const [isFlowMenuOpen, setIsFlowMenuOpen] = useState(false);
   const [isPlacementMenuOpen, setIsPlacementMenuOpen] = useState(false);
-  const [isEditingPolicies, setIsEditingPolicies] = useState(false);
-  const [isEditingNewSharedFlow, setIsEditingNewSharedFlow] = useState(false);
+
+  useEffect(() => {
+    if (!isEditingPolicies) {
+      setIsFlowMenuOpen(false);
+      setIsPlacementMenuOpen(false);
+    }
+  }, [isEditingPolicies]);
   const sharedFlowSectionRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    onChange(config);
-  }, [config, onChange]);
+  const sharedFlowEnabled = config.sharedFlowEnabled ?? config.sharedFlows.length > 0;
 
   useEffect(() => {
-    onEditingChange?.(isEditingPolicies || isEditingNewSharedFlow);
-  }, [isEditingNewSharedFlow, isEditingPolicies, onEditingChange]);
+    onChange({ ...config, sharedFlowEnabled, sharedFlows: sharedFlowEnabled ? config.sharedFlows : [] });
+  }, [config, onChange, sharedFlowEnabled]);
+
+  useEffect(() => {
+    onEditingChange?.(isEditingPolicies);
+  }, [isEditingPolicies, onEditingChange]);
 
   useEffect(() => {
     if (!isFlowMenuOpen && !isPlacementMenuOpen) return;
@@ -415,24 +435,28 @@ export default function PolicyBuilder({
 
   const policyRows = [
     {
+      key: "jsonThreatProtection",
+      title: "JSON Threat Protection",
+      category: "Security",
+      description: "Set limits on incoming JSON payloads.",
+    },
+    {
       key: "quota",
       title: "Quota",
+      category: "Traffic Management",
       description: "Limit requests over a defined period.",
     },
     {
       key: "spikeArrest",
       title: "Spike Arrest",
+      category: "Traffic Management",
       description:
         "Protect the backend from sudden traffic bursts.",
     },
     {
-      key: "jsonThreatProtection",
-      title: "JSON Threat Protection",
-      description: "Set limits on incoming JSON payloads.",
-    },
-    {
       key: "cors",
       title: "CORS",
+      category: "Mediation",
       description:
         "Configure browser-based cross-origin access.",
     },
@@ -441,58 +465,30 @@ export default function PolicyBuilder({
   const selectedCount = policyRows.filter(
     (row) => config[row.key].enabled
   ).length;
-  const endpointXml = buildEndpointXml(config);
+  const endpointXml = buildEndpointXml(sharedFlowEnabled ? config : { ...config, sharedFlows: [] });
 
   return (
-    <div className="policy-builder compact-policy-builder" id="policies-editor">
-      <div className="policy-builder-heading">
-        <div>
-          <h2>Step 5: Policies & Shared Flows</h2>
-          <p>
-            Select a policy to add it. Its Apigee policy name,
-            display name and configuration will appear below.
-          </p>
-        </div>
-
-        <div className="environment-indicator">
-          Environment:{" "}
-          <strong>{environment || "Not selected"}</strong>
-        </div>
-      </div>
-
-      {(isEditingPolicies || isEditingNewSharedFlow) && needsSaveAttention && (
+    <div className={`policy-builder compact-policy-builder ${showPolicies ? "policies-mode" : "framework-mode"}`} id="policies-editor">
+      {isEditingPolicies && needsSaveAttention && (
         <p className="edit-required-message">Save your policy or Shared Flow changes before continuing.</p>
       )}
 
       <div className="policy-workspace">
-      <div className="policy-editor">
-      <section className="compact-policy-section">
-        <div className="compact-section-title">
-          <div>
-            <h3>Available Policies</h3>
-            <p>{selectedCount} policies selected</p>
-          </div>
-          <button
-            type="button"
-            className="edit-button"
-            onClick={() => setIsEditingPolicies((editing) => !editing)}
-          >
-            {isEditingPolicies ? "Save" : "Edit"}
-          </button>
-        </div>
-
+      {editorContainer && createPortal(<div className="policy-editor">
+      {showPolicies && <section className="compact-policy-section">
         <fieldset className="policy-edit-fields" disabled={!isEditingPolicies}>
         <div className="compact-policy-grid">
-          {policyRows.map((row) => {
+          {policyRows.map((row, index) => {
           const policy = config[row.key];
           const isExpanded = expanded.includes(row.key);
 
           return (
+            <div key={row.key} className="policy-category-item">
+            {index > 0 && policyRows[index - 1].category !== row.category && <h3 className="policy-category-heading">{row.category}</h3>}
             <div
               className={`compact-policy-row ${
                 policy.enabled ? "is-selected" : ""
               }`}
-              key={row.key}
             >
               <div className="compact-policy-summary">
                 <label className="compact-policy-check">
@@ -773,35 +769,46 @@ export default function PolicyBuilder({
                 </div>
               )}
             </div>
+            </div>
           );
           })}
         </div>
         </fieldset>
-      </section>
+      </section>}
 
-      <section className="compact-policy-section shared-flow-section" ref={sharedFlowSectionRef}>
-        <div className="compact-section-title">
-          <div>
-            <h3>Shared Flows</h3>
-            <p>
-              Create a Shared Flow or reuse one already
-              available in{" "}
-              <strong>
-                {environment || "the selected environment"}
-              </strong>.
-            </p>
-          </div>
-
-          <span>{config.sharedFlows.length} selected</span>
+      <section className={`compact-policy-row shared-flow-section${sharedFlowEnabled ? " is-selected" : ""}`} ref={sharedFlowSectionRef}>
+        <div className="compact-policy-summary">
+          <label className="compact-policy-check shared-flow-toggle">
+            <input type="checkbox" role="switch" checked={sharedFlowEnabled} disabled={!isEditingPolicies} onChange={(event) => { const enabled = event.target.checked; setConfig((current) => ({ ...current, sharedFlowEnabled: enabled })); }} />
+            <span className="framework-toggle-track" aria-hidden="true" />
+            <span><strong>Shared Flow</strong><small>Create or reuse a Shared Flow in {environment || "the selected environment"}.</small></span>
+          </label>
+          {sharedFlowEnabled && <span>{config.sharedFlows.length} selected</span>}
         </div>
 
-        <div className="shared-flow-mode">
+        {sharedFlowEnabled && <fieldset className="policy-edit-fields shared-flow-content" disabled={!isEditingPolicies}>
+        <div className="choose shared-flow-mode">
           <button
             type="button"
             className={
-              config.sharedFlowMode === "existing"
-                ? "active"
+              config.sharedFlowMode === "new"
+                ? "picked"
                 : ""
+            }
+            onClick={() =>
+              setConfig((current) => ({
+                ...current,
+                sharedFlowMode: "new",
+              }))
+            }
+          >
+            + Create New
+          </button>
+
+          <button
+            type="button"
+            className={
+              config.sharedFlowMode === "existing" ? "picked" : ""
             }
             onClick={() =>
               setConfig((current) => ({
@@ -812,21 +819,6 @@ export default function PolicyBuilder({
           >
             Choose Existing
           </button>
-
-          <button
-            type="button"
-            className={
-              config.sharedFlowMode === "new" ? "active" : ""
-            }
-            onClick={() =>
-              setConfig((current) => ({
-                ...current,
-                sharedFlowMode: "new",
-              }))
-            }
-          >
-            Create New
-          </button>
         </div>
 
         <div className="shared-flow-placement">
@@ -835,7 +827,7 @@ export default function PolicyBuilder({
             <button
               type="button"
               className="shared-flow-combobox"
-              aria-expanded={isPlacementMenuOpen}
+              aria-expanded={isEditingPolicies && isPlacementMenuOpen}
               aria-haspopup="listbox"
               onClick={() => {
                 setIsPlacementMenuOpen((open) => !open);
@@ -846,7 +838,7 @@ export default function PolicyBuilder({
               <span className="dropdown-caret" aria-hidden="true" />
             </button>
 
-            {isPlacementMenuOpen && (
+            {isEditingPolicies && isPlacementMenuOpen && (
               <div className="shared-flow-menu placement-menu" role="listbox">
                 <div className="shared-flow-options">
                   {sharedFlowPlacements.map((placement) => (
@@ -874,7 +866,7 @@ export default function PolicyBuilder({
                 <button
                   type="button"
                   className="shared-flow-combobox"
-                  aria-expanded={isFlowMenuOpen}
+                  aria-expanded={isEditingPolicies && isFlowMenuOpen}
                   aria-haspopup="listbox"
                   onClick={() => {
                     setIsFlowMenuOpen((open) => !open);
@@ -885,7 +877,7 @@ export default function PolicyBuilder({
                   <span className="dropdown-caret" aria-hidden="true" />
                 </button>
 
-                {isFlowMenuOpen && (
+                {isEditingPolicies && isFlowMenuOpen && (
                   <div className="shared-flow-menu" role="listbox">
                     <div className="shared-flow-options">
                       {availableSharedFlows.map((flow) => (
@@ -905,11 +897,11 @@ export default function PolicyBuilder({
 
                 <button
                   type="button"
-                  className="compact-config-button"
+                  className="compact-config-button add-shared-flow-button"
                   disabled={!selectedExistingFlow}
                   onClick={addExistingSharedFlow}
                 >
-                  Add Shared Flow
+                  <Plus size={17} aria-hidden="true" /> Add Shared Flow
                 </button>
               </div>
             </label>
@@ -924,15 +916,8 @@ export default function PolicyBuilder({
           <div className="shared-flow-create">
             <div className="section-title-row">
               <h4>New Shared Flow</h4>
-              <button
-                type="button"
-                className="edit-button"
-                onClick={() => setIsEditingNewSharedFlow((editing) => !editing)}
-              >
-                {isEditingNewSharedFlow ? "Save" : "Edit"}
-              </button>
             </div>
-            <fieldset className="policy-edit-fields" disabled={!isEditingNewSharedFlow}>
+            <fieldset className="policy-edit-fields" disabled={!isEditingPolicies}>
               <div className="compact-policy-identity">
               <label>
                 Shared Flow name *
@@ -1017,9 +1002,10 @@ export default function PolicyBuilder({
                 <button
                   type="button"
                   onClick={() => removeSharedFlow(flow)}
-                  aria-label={`Remove ${flow.name} from ${flow.placement}`}
+                  aria-label={`Delete ${flow.name} from ${flow.placement}`}
+                  title="Delete"
                 >
-                  Remove
+                  <Trash2 size={17} aria-hidden="true" />
                 </button>
               </div>
             ))}
@@ -1032,11 +1018,12 @@ export default function PolicyBuilder({
           valid ZIP bundle and will be provisioned separately
           from the API proxy.
         </p>
+        </fieldset>}
 
       </section>
-      </div>
+      </div>, editorContainer)}
 
-      <aside className="policy-xml-preview" aria-label="Generated Apigee endpoint XML">
+      {showPolicies && previewContainer && createPortal(<aside className="policy-xml-preview" aria-label="Generated Apigee endpoint XML">
         <div className="policy-xml-heading">
           <div>
             <h3>Generated Endpoint XML</h3>
@@ -1045,7 +1032,7 @@ export default function PolicyBuilder({
           <em>{selectedCount} selected</em>
         </div>
         <pre><code>{endpointXml}</code></pre>
-      </aside>
+      </aside>, previewContainer)}
       </div>
     </div>
   );

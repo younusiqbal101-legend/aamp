@@ -6,6 +6,7 @@ import { type ProvisioningRequest } from "../types";
 import { buildProxyBundle, SUPPORTED_AUTH, type BuiltBundle } from "./bundle";
 import { ApigeeClient, ApigeeError, enc } from "./client";
 import type { ApigeeConfig } from "./config";
+import { frameworkPlan } from "./framework";
 
 const NAME_RE = /^[A-Za-z0-9._-]+$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -124,7 +125,13 @@ export class ApigeeProvider implements ProvisioningProvider {
     const p = req.payload;
     const problems: string[] = [];
 
-    if (!SUPPORTED_AUTH.includes(p.authType)) {
+    const framework = frameworkPlan(p);
+    const security = p.policies.wizardSecurity as { approach?: string; authMethods?: unknown } | undefined;
+    if (security?.approach === "policies" && (!Array.isArray(security.authMethods) || security.authMethods.length !== 1 || security.authMethods[0] !== "API Key")) {
+      problems.push("only a single API Key authentication policy is supported for provisioning");
+    }
+
+    if (!framework && !SUPPORTED_AUTH.includes(p.authType)) {
       problems.push(
         `authentication "${p.authType}" is not supported for real provisioning yet (supported: ${SUPPORTED_AUTH.join(", ")})`
       );
@@ -166,6 +173,19 @@ export class ApigeeProvider implements ProvisioningProvider {
         );
       }
       throw error;
+    }
+    if (framework) {
+      for (const flow of framework.flows) {
+        const deployed = await this.client.call("GET", `${this.envPath(p.environment)}/sharedflows/${enc(flow)}/deployments`, { allow: [404] });
+        if (deployed.status !== 200 || !Array.isArray(deployed.data.deployments) || !deployed.data.deployments.length) throw new Error(`Framework shared flow "${flow}" is not deployed in "${p.environment}".`);
+      }
+      for (const entry of framework.entries) {
+        const mapPath = `${this.envPath(p.environment)}/keyvaluemaps/${enc(entry.kvm)}`;
+        const map = await this.client.call("GET", mapPath, { allow: [404] });
+        if (map.status === 404) throw new Error(`Framework KVM "${entry.kvm}" does not exist in "${p.environment}".`);
+        const existing = await this.client.call("GET", `${mapPath}/entries/${enc(p.apiName)}`, { allow: [404] });
+        if (existing.status !== 404) throw new Error(`KVM "${entry.kvm}" already contains an entry for proxy "${p.apiName}". Existing configuration will not be overwritten.`);
+      }
     }
     const [proxy, product, target] = await Promise.all([
       this.client.call("GET", `${this.orgPath()}/apis/${enc(p.apiName)}`, { allow: [404] }),
@@ -357,13 +377,19 @@ export class ApigeeProvider implements ProvisioningProvider {
   /* ---------------- 7. shared flows ---------------- */
 
   private async checkSharedFlows(req: ProvisioningRequest): Promise<void> {
+    const framework = frameworkPlan(req.payload);
     const flows = (Array.isArray((req.payload.policies as any).sharedFlows)
       ? ((req.payload.policies as any).sharedFlows as Array<{ name?: string } | string>)
       : []
     ).map((f) => (typeof f === "string" ? f : f?.name)).filter((n): n is string => !!n);
+    for (const name of framework?.flows ?? []) if (!flows.includes(name)) flows.push(name);
 
     if (flows.length === 0) return logLine(req, "No shared flows selected.");
-    if (this.dryRun) return logLine(req, `DRY RUN: would verify shared flows are deployed in "${req.payload.environment}": ${flows.join(", ")}.`);
+    if (this.dryRun) {
+      logLine(req, `DRY RUN: would verify shared flows are deployed in "${req.payload.environment}": ${flows.join(", ")}.`);
+      if (framework) logLine(req, `DRY RUN: would create proxy-name entries in: ${framework.entries.map((entry) => entry.kvm).join(", ")}.`);
+      return;
+    }
 
     for (const flow of flows) {
       const res = await this.client.call(
@@ -377,6 +403,10 @@ export class ApigeeProvider implements ProvisioningProvider {
       }
     }
     logLine(req, `Shared flows are deployed in "${req.payload.environment}": ${flows.join(", ")}.`);
+    for (const entry of framework?.entries ?? []) {
+      await this.client.call("POST", `${this.envPath(req.payload.environment)}/keyvaluemaps/${enc(entry.kvm)}/entries`, { json: { name: req.payload.apiName, value: JSON.stringify(entry.value) } });
+      logLine(req, `Created configuration for proxy "${req.payload.apiName}" in KVM "${entry.kvm}".`);
+    }
   }
 
   /* ---------------- 8. deploy ---------------- */

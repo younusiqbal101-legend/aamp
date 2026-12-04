@@ -7,6 +7,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Inbox,
+  Pencil,
   Bell,
   Check,
   ChevronDown,
@@ -94,9 +95,9 @@ function SidebarIcon({ name }: { name: SidebarIconName }) {
 const steps = [
   "Upload & Validate YAML",
   "API Details",
-  "Consumer & Access",
+  "Framework or Policies",
+  "Product & Developer App",
   "Target & Backend",
-  "Policies & Shared Flows",
   "Review & Submit",
 ];
 
@@ -140,6 +141,30 @@ export default function App() {
   const [publishError, setPublishError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [step, setStep] = useState(0);
+  const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null);
+  const [policyEditorContainer, setPolicyEditorContainer] = useState<HTMLDivElement | null>(null);
+  const [securityApproach, setSecurityApproach] = useState<"framework" | "policies" | "">("framework");
+  const [policyAuthMethods, setPolicyAuthMethods] = useState<AuthType[]>(["API Key"]);
+  const [expandedAuthPolicies, setExpandedAuthPolicies] = useState<AuthType[]>(["API Key"]);
+  const [authPolicyNames, setAuthPolicyNames] = useState<Record<AuthType, { policyName: string; displayName: string }>>({
+    "API Key": { policyName: "Verify-API-Key", displayName: "Verify API Key" },
+    "Basic Authentication": { policyName: "Basic-Authentication", displayName: "Basic Authentication" },
+    "OAuth 2.0": { policyName: "OAuth-v2", displayName: "OAuth 2.0" },
+    JWT: { policyName: "Verify-JWT", displayName: "Verify JWT" },
+  });
+  const [frameworkRules, setFrameworkRules] = useState<Record<string, AuthType>>({});
+  const [frameworkBulkAuth, setFrameworkBulkAuth] = useState<"" | "none" | AuthType>("");
+  const [frameworkQuota, setFrameworkQuota] = useState("");
+  const [frameworkTrafficEnabled, setFrameworkTrafficEnabled] = useState(false);
+  const [frameworkQuotaUnit, setFrameworkQuotaUnit] = useState("day");
+  const [frameworkQuotaInterval, setFrameworkQuotaInterval] = useState("1");
+  const [frameworkSpike, setFrameworkSpike] = useState("");
+  const [frameworkSpikeUnit, setFrameworkSpikeUnit] = useState("minute");
+  const [frameworkCors, setFrameworkCors] = useState(false);
+  const [frameworkCorsOrigins, setFrameworkCorsOrigins] = useState("");
+  const [frameworkCorsMethods, setFrameworkCorsMethods] = useState("");
+  const [frameworkCorsHeaders, setFrameworkCorsHeaders] = useState("");
+  const [frameworkCorsCredentials, setFrameworkCorsCredentials] = useState(false);
   // On phones the sidebar starts hidden and opens as an overlay from the menu button.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => window.matchMedia("(max-width: 900px)").matches
@@ -223,6 +248,9 @@ export default function App() {
   const [yaml, setYaml] = useState("");
   const [valid, setValid] = useState(false);
   const [parsedSpec, setParsedSpec] = useState<ParsedOpenApiSpec | null>(null);
+  const frameworkOperations = parsedSpec?.resources.flatMap((resource) => resource.operations.filter((operation) => operation.enabled).map((operation) => ({ method: operation.method.toUpperCase(), path: resource.path }))) ?? [];
+  const ruleKey = (method: string, path: string) => JSON.stringify([method, path]);
+  const frameworkConfiguredRules = frameworkOperations.filter(({ method, path }) => frameworkRules[ruleKey(method, path)]);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
 
   // API details
@@ -250,6 +278,8 @@ export default function App() {
   const [appValidationAttempted, setAppValidationAttempted] = useState(false);
   const [targetValidationAttempted, setTargetValidationAttempted] = useState(false);
   const [isEditingPolicies, setIsEditingPolicies] = useState(false);
+  const [policyEditorEnabled, setPolicyEditorEnabled] = useState(false);
+  const [frameworkEditorEnabled, setFrameworkEditorEnabled] = useState(false);
 
   // Consumer and authentication
   const [consumer, setConsumer] = useState("Internal");
@@ -359,6 +389,7 @@ export default function App() {
   const proxyOptions = Array.from(new Set([...existingProxies, api].filter(Boolean))).sort();
   const methodOptions = ["GET", "PATCH", "POST", "PUT", "DELETE", "HEAD", "CONNECT", "OPTIONS", "TRACE"];
   const selectedProductMethods = productMethods.split(",").map((method) => method.trim()).filter(Boolean);
+  const effectiveAuth = securityApproach === "policies" ? (policyAuthMethods[0] ?? "") : auth;
   const hasName = (list: string[], value: string) => Boolean(value.trim()) && list.some((item) => item.trim().toLowerCase() === value.trim().toLowerCase());
   const duplicatePath = Boolean(basePath.trim()) && resources.basePaths.some((path) => (path.trim().replace(/\/+$/, "") || "/") === (basePath.trim().replace(/\/+$/, "") || "/"));
 
@@ -470,16 +501,16 @@ export default function App() {
     specFileName: fileName,
     specContent: yaml,
     consumer,
-    authType: auth,
+    authType: effectiveAuth,
     authConfig:
-      auth === "API Key"
+      effectiveAuth === "API Key"
         ? { header: apiKeyHeader }
-        : auth === "Basic Authentication"
+        : effectiveAuth === "Basic Authentication"
           ? {
               verificationEndpoint: basicAuthService,
               secretReference: basicAuthSecretReference,
             }
-          : auth === "OAuth 2.0"
+          : effectiveAuth === "OAuth 2.0"
             ? {
                 grant: oauthGrant,
                 scopes: oauthScopes,
@@ -536,7 +567,7 @@ export default function App() {
             sslEnabled: targetSsl,
           }
         : { mode: "existing", name: target },
-    policies: policyConfig,
+    policies: { ...policyConfig, wizardSecurity: { approach: securityApproach, authMethods: policyAuthMethods, authPolicyNames, authenticationRules: frameworkConfiguredRules.map(({ method, path }) => ({ method, url: path, securityMechanism: frameworkRules[ruleKey(method, path)] })), authConfigurations: { apiKeyHeader, basicAuthService, basicAuthSecretReference, oauthGrant, oauthScopes, oauthTokenPath, jwtIssuer, jwtAudience, jwtAlgorithm, jwksUrl }, trafficEnabled: frameworkTrafficEnabled, quota: frameworkQuota, quotaUnit: frameworkQuotaUnit, quotaConfiguration: { interval: frameworkQuotaInterval }, spike: frameworkSpike, spikeUnit: frameworkSpikeUnit, cors: frameworkCors, corsConfiguration: { origins: frameworkCorsOrigins, methods: frameworkCorsMethods, headers: frameworkCorsHeaders, allowCredentials: frameworkCorsCredentials } } },
   });
 
   const field = (
@@ -762,6 +793,50 @@ export default function App() {
       setTargetSsl(target.sslEnabled !== false);
 
       setPolicyConfig(recordOf(p.policies));
+      const savedSecurity = recordOf(recordOf(p.policies).wizardSecurity);
+      const savedAuthConfigurations = recordOf(savedSecurity.authConfigurations);
+      const validMethods: AuthType[] = ["API Key", "OAuth 2.0", "JWT", "Basic Authentication"];
+      const savedPolicyNames = recordOf(savedSecurity.authPolicyNames);
+      setAuthPolicyNames((current) => Object.fromEntries(validMethods.map((method) => {
+        const saved = recordOf(savedPolicyNames[method]);
+        return [method, { policyName: textOf(saved.policyName, current[method].policyName), displayName: textOf(saved.displayName, current[method].displayName) }];
+      })) as Record<AuthType, { policyName: string; displayName: string }>);
+      const restoredRules: Record<string, AuthType> = {};
+      if (Array.isArray(savedSecurity.authenticationRules)) savedSecurity.authenticationRules.forEach((entry: unknown) => {
+        const rule = recordOf(entry);
+        const method = textOf(rule.method).toUpperCase();
+        const path = textOf(rule.url);
+        if (method && path && validMethods.includes(rule.securityMechanism as AuthType)) restoredRules[ruleKey(method, path)] = rule.securityMechanism as AuthType;
+      });
+      setFrameworkRules(restoredRules);
+      setFrameworkBulkAuth("");
+      setPolicyAuthMethods(Array.isArray(savedSecurity.authMethods) ? savedSecurity.authMethods.filter((value: unknown): value is AuthType => validMethods.includes(value as AuthType)) : [textOf(p.authType, "API Key") as AuthType]);
+      if (savedSecurity.authConfigurations) {
+        setApiKeyHeader(textOf(savedAuthConfigurations.apiKeyHeader, "x-api-key"));
+        setBasicAuthService(textOf(savedAuthConfigurations.basicAuthService));
+        setBasicAuthSecretReference(textOf(savedAuthConfigurations.basicAuthSecretReference));
+        setOauthGrant(textOf(savedAuthConfigurations.oauthGrant, "Client Credentials"));
+        setOauthScopes(textOf(savedAuthConfigurations.oauthScopes));
+        setOauthTokenPath(textOf(savedAuthConfigurations.oauthTokenPath));
+        setJwtIssuer(textOf(savedAuthConfigurations.jwtIssuer));
+        setJwtAudience(textOf(savedAuthConfigurations.jwtAudience));
+        setJwtAlgorithm(textOf(savedAuthConfigurations.jwtAlgorithm, "RS256"));
+        setJwksUrl(textOf(savedAuthConfigurations.jwksUrl));
+      }
+      setSecurityApproach(savedSecurity.approach === "framework" ? "framework" : "policies");
+      setFrameworkQuota(textOf(savedSecurity.quota));
+      setFrameworkTrafficEnabled(typeof savedSecurity.trafficEnabled === "boolean" ? savedSecurity.trafficEnabled : Boolean(savedSecurity.quota || savedSecurity.spike));
+      setFrameworkQuotaUnit(textOf(savedSecurity.quotaUnit, "day"));
+      const savedQuotaConfiguration = recordOf(savedSecurity.quotaConfiguration);
+      setFrameworkQuotaInterval(textOf(savedQuotaConfiguration.interval, "1"));
+      setFrameworkSpike(textOf(savedSecurity.spike));
+      setFrameworkSpikeUnit(textOf(savedSecurity.spikeUnit, "minute"));
+      setFrameworkCors(savedSecurity.cors === true);
+      const savedCorsConfiguration = recordOf(savedSecurity.corsConfiguration);
+      setFrameworkCorsOrigins(textOf(savedCorsConfiguration.origins));
+      setFrameworkCorsMethods(textOf(savedCorsConfiguration.methods));
+      setFrameworkCorsHeaders(textOf(savedCorsConfiguration.headers));
+      setFrameworkCorsCredentials(savedCorsConfiguration.allowCredentials === true);
 
       setIsEditingDetails(false);
       setIsEditingOperations(false);
@@ -770,11 +845,14 @@ export default function App() {
       setIsEditingApp(false);
       setIsEditingTarget(false);
       setIsEditingPolicies(false);
+      setPolicyEditorEnabled(false);
+      setFrameworkEditorEnabled(false);
       setSectionError(null);
 
       setDraftId(detail.id);
       setRequestId("");
-      setStep(Math.min(5, Math.max(0, Number(p.wizardStep ?? 0))));
+      const savedStep = Math.min(5, Math.max(0, Number(p.wizardStep ?? 0)));
+      setStep(savedSecurity.approach ? savedStep : ([0, 1, 3, 4, 2, 5][savedStep] ?? 0));
       setPage("create");
       setNotice(`Draft ${detail.id} reopened.`);
     } catch (error) {
@@ -811,24 +889,37 @@ export default function App() {
     if (step === 1 && (!/^[a-z0-9][a-z0-9-]*$/.test(api.trim()) || !display.trim() || !basePath.trim() || !version.trim() || !description.trim() || !env)) {
       setIsEditingDetails(true);
       setDetailsValidationAttempted(true);
-      showRequiredError("api-details-editor", "Complete all required API Details fields before continuing.");
+      setNotice("");
+      requestAnimationFrame(() => document.getElementById("api-details-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
       return;
     }
 
     if (step === 1 && existingProxies.some((name) => name.trim().toLowerCase() === api.trim().toLowerCase())) {
       setIsEditingDetails(true);
       setDetailsValidationAttempted(true);
-      showRequiredError("api-details-editor", `A proxy named "${api}" already exists in ${env}. Use a different proxy name.`);
+      setNotice("");
+      requestAnimationFrame(() => document.getElementById("api-details-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
       return;
     }
-    if (step === 1 && resources.basePaths.some((path) => path.replace(/\/$/, "") === basePath.trim().replace(/\/$/, ""))) {
+    if (step === 1 && duplicatePath) {
       setIsEditingDetails(true);
       setDetailsValidationAttempted(true);
-      showRequiredError("api-details-editor", `The base path "${basePath}" is already deployed in ${env}. Use a different base path.`);
+      setNotice("");
+      requestAnimationFrame(() => document.getElementById("api-details-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
       return;
     }
 
-    if (step === 2) {
+    if (step === 2 && !securityApproach) {
+      showRequiredError("security-editor", "Choose Framework or Policies before continuing.");
+      return;
+    }
+
+    if (step === 2 && securityApproach === "framework") {
+      const error = frameworkValidationError();
+      if (error) { setFrameworkEditorEnabled(true); showRequiredError("security-editor", error); return; }
+    }
+
+    if (step === 3) {
       if (productMode === "new" && (!productName.trim() || !productDisplayName.trim() || !productEnvironment || !productAccess || !productApproval || !productProxy || !productResourcePath.trim())) {
         setIsEditingProduct(true);
         showRequiredError("product-editor", "Complete all required API Product fields before continuing.");
@@ -836,29 +927,35 @@ export default function App() {
       }
       if (productMode === "new" && hasName(existingProducts, productName)) {
         setIsEditingProduct(true);
-        showRequiredError("product-editor", `An API Product named "${productName}" already exists. Use a different name.`);
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("product-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
       if (productMode === "existing" && !existingProduct) {
         setIsEditingProduct(true);
         setProductValidationAttempted(true);
-        showRequiredError("product-editor", "Select an existing API Product before continuing.");
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("product-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
       if (productMode === "existing" && !productResourcePath.trim().startsWith("/")) {
         setIsEditingProduct(true);
-        showRequiredError("product-editor", "Enter an operation path beginning with / for the existing API Product.");
+        setProductValidationAttempted(true);
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("product-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
       if (appMode === "new" && developerMode === "new" && (!developerFirstName.trim() || !developerLastName.trim() || !developerEmail.trim() || !developerName.trim())) {
         setIsEditingDeveloper(true);
         setDeveloperValidationAttempted(true);
-        showRequiredError("developer-editor", "Complete all required Developer fields before continuing.");
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("developer-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
       if (appMode === "new" && developerMode === "new" && hasName(existingDevelopers, developerEmail)) {
         setIsEditingDeveloper(true);
-        showRequiredError("developer-editor", "A developer with this email already exists.");
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("developer-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
       if (appMode === "new" && developerMode === "existing" && !existingDeveloper) {
@@ -868,7 +965,9 @@ export default function App() {
       }
       if (appMode === "new" && !appName.trim()) {
         setIsEditingApp(true);
-        showRequiredError("app-editor", "Enter an App Name before continuing.");
+        setAppValidationAttempted(true);
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("app-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
       if (appMode === "new" && developerMode === "existing" && (developerAppsLoading || developerAppsError)) {
@@ -878,7 +977,8 @@ export default function App() {
       }
       if (appMode === "new" && developerMode === "existing" && hasName(developerApps, appName)) {
         setIsEditingApp(true);
-        showRequiredError("app-editor", `A Developer App named "${appName}" already exists. Use a different name.`);
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("app-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
       if (appMode === "existing" && !existingApp) {
@@ -893,7 +993,7 @@ export default function App() {
       }
     }
 
-    if (step === 3) {
+    if (step === 4) {
       if (targetMode === "existing" && !target) {
         setIsEditingTarget(true);
         showRequiredError("target-editor", "Select an existing Target Server before continuing.");
@@ -906,7 +1006,8 @@ export default function App() {
       }
       if (targetMode === "new" && hasName(targets, newTarget)) {
         setIsEditingTarget(true);
-        showRequiredError("target-editor", `A Target Server named "${newTarget}" already exists in ${env}. Use a different name.`);
+        setNotice("");
+        requestAnimationFrame(() => document.getElementById("target-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
         return;
       }
     }
@@ -918,7 +1019,7 @@ export default function App() {
           : isEditingOperations
             ? "operations-editor"
             : null
-        : step === 2
+        : step === 3
           ? isEditingProduct
             ? "product-editor"
             : isEditingDeveloper
@@ -926,9 +1027,13 @@ export default function App() {
               : isEditingApp
                 ? "app-editor"
                 : null
-          : step === 3 && isEditingTarget
+          : step === 4 && isEditingTarget
             ? "target-editor"
-            : step === 4 && isEditingPolicies
+            : step === 2 && securityApproach === "framework" && frameworkEditorEnabled
+              ? "security-editor"
+            : step === 2 && securityApproach === "framework" && isEditingPolicies
+              ? "policies-editor"
+            : step === 2 && securityApproach === "policies" && isEditingPolicies
               ? "policies-editor"
             : null;
 
@@ -961,6 +1066,15 @@ export default function App() {
 
   const submit = async () => {
     setSubmitError("");
+    if (securityApproach === "framework" && frameworkValidationError()) {
+      setStep(2); setFrameworkEditorEnabled(true); setSectionError({ id: "security-editor", message: frameworkValidationError() });
+      requestAnimationFrame(() => document.getElementById("security-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      return;
+    }
+    if (securityApproach !== "framework" && (securityApproach !== "policies" || policyAuthMethods.length !== 1 || policyAuthMethods[0] !== "API Key")) {
+      setSubmitError("Select only API Key to submit; multiple and other authentication methods are not supported yet.");
+      return;
+    }
     if (!/^[a-z0-9][a-z0-9-]*$/.test(api.trim())) {
       setStep(1);
       setIsEditingDetails(true);
@@ -983,6 +1097,17 @@ export default function App() {
       setSubmitting(false);
     }
   };
+
+  function frameworkValidationError(): string {
+    if (!frameworkOperations.length || frameworkConfiguredRules.length !== frameworkOperations.length) return "Select authentication for every API operation.";
+    if (frameworkConfiguredRules.some(({ method, path }) => frameworkRules[ruleKey(method, path)] !== "API Key")) return "The authentication shared flow must be updated and verified before Basic Authentication, OAuth, or JWT can be provisioned. Only API Key is supported currently.";
+    if (frameworkOperations.some(({ path }) => /[{}*]/.test(path))) return "The current authentication shared flow cannot safely match parameterized paths. Update and verify the shared flow before provisioning this API.";
+    const positive = (value: string) => /^[1-9]\d*$/.test(value.trim()) && Number.isSafeInteger(Number(value));
+    if (frameworkTrafficEnabled && (!positive(frameworkQuota) || !positive(frameworkQuotaInterval) || !positive(frameworkSpike))) return "Enter positive whole numbers for quota limit, interval, and spike arrest rate.";
+    if (frameworkCors && (!frameworkCorsOrigins.trim() || !frameworkCorsMethods.trim() || !frameworkCorsHeaders.trim())) return "Enter allowed CORS origins, methods, and headers.";
+    if (frameworkCors && frameworkCorsCredentials && frameworkCorsOrigins.split(",").some((origin) => origin.trim() === "*")) return "CORS credentials cannot be used with a wildcard origin.";
+    return "";
+  }
 
   const nav = (label: string, destination: Page, icon: SidebarIconName) => (
     <button
@@ -1051,240 +1176,47 @@ export default function App() {
     );
   }
 
-  function renderAuthenticationConfiguration() {
-    if (auth === "API Key") {
-      return (
-        <div className="auth-config">
-          <h4>API Key Configuration</h4>
-          <p>
-            The proxy will validate the consumer's API key using
-            the VerifyAPIKey policy.
-          </p>
-
-          {field(
-            "API Key Header Name",
-            apiKeyHeader,
-            setApiKeyHeader
-          )}
-
-          <div className="callout">
-            <strong>Apigee policy:</strong>
-            <code>VerifyAPIKey</code>
-            <span>
-              The API key will be provisioned through the
-              Developer App credentials.
-            </span>
-          </div>
-        </div>
-      );
+  function renderAuthenticationConfiguration(method: AuthType) {
+    if (method === "API Key") {
+      return <div className="compact-policy-fields"><label>API Key Header Name<input value={apiKeyHeader} onChange={(event) => setApiKeyHeader(event.target.value)} /></label></div>;
     }
 
-    if (auth === "Basic Authentication") {
-      return (
-        <div className="auth-config">
-          <h4>Basic Authentication Configuration</h4>
-          <p>
-            The proxy will extract Basic credentials and verify
-            them using a trusted credential-verification service.
-          </p>
-
-          {field(
-            "Credential Verification Endpoint",
-            basicAuthService,
-            setBasicAuthService
-          )}
-
-          {field(
-            "Secret Reference",
-            basicAuthSecretReference,
-            setBasicAuthSecretReference
-          )}
-
-          <div className="callout">
-            <strong>Implementation:</strong>
-            <span>
-              Basic authentication requires a secure verification
-              mechanism. Apigee does not provide a dedicated
-              Basic Auth verification policy.
-            </span>
-          </div>
-        </div>
-      );
+    if (method === "Basic Authentication") {
+      return <div className="compact-policy-identity"><label>Credential Verification Endpoint<input value={basicAuthService} onChange={(event) => setBasicAuthService(event.target.value)} /></label><label>Secret Reference<input value={basicAuthSecretReference} onChange={(event) => setBasicAuthSecretReference(event.target.value)} /></label></div>;
     }
 
-    if (auth === "OAuth 2.0") {
-      return (
-        <div className="auth-config">
-          <h4>OAuth 2.0 Configuration</h4>
-          <p>
-            Configure the token flow, allowed scopes and token
-            endpoint for this API.
-          </p>
-
-          {select(
-            "OAuth Grant Type",
-            oauthGrant,
-            setOauthGrant,
-            [
-              "Client Credentials",
-              "Authorization Code",
-            ]
-          )}
-
-          {field(
-            "Allowed OAuth Scopes",
-            oauthScopes,
-            setOauthScopes,
-            "shipment.read shipment.write"
-          )}
-
-          {field(
-            "Token Endpoint Path",
-            oauthTokenPath,
-            setOauthTokenPath
-          )}
-
-          <div className="callout">
-            <strong>Apigee policy:</strong>
-            <code>OAuthV2</code>
-            <span>
-              Token generation and token verification must be
-              configured as separate operations where required.
-            </span>
-          </div>
-        </div>
-      );
+    if (method === "OAuth 2.0") {
+      return <div className="compact-policy-fields"><label>OAuth Grant Type<select value={oauthGrant} onChange={(event) => setOauthGrant(event.target.value)}><option>Client Credentials</option><option>Authorization Code</option></select></label><label>Allowed OAuth Scopes<input value={oauthScopes} onChange={(event) => setOauthScopes(event.target.value)} placeholder="Allowed OAuth scopes" /></label><label>Token Endpoint Path<input value={oauthTokenPath} onChange={(event) => setOauthTokenPath(event.target.value)} /></label></div>;
     }
 
-    return (
-      <div className="auth-config">
-        <h4>JWT Configuration</h4>
-        <p>
-          Configure the expected JWT issuer, audience and
-          signature verification details.
-        </p>
+    return <div className="compact-policy-identity"><label>JWT Issuer<input value={jwtIssuer} onChange={(event) => setJwtIssuer(event.target.value)} /></label><label>JWT Audience<input value={jwtAudience} onChange={(event) => setJwtAudience(event.target.value)} /></label><label>Signing Algorithm<select value={jwtAlgorithm} onChange={(event) => setJwtAlgorithm(event.target.value)}>{["RS256", "RS384", "RS512", "ES256"].map((algorithm) => <option key={algorithm}>{algorithm}</option>)}</select></label><label>JWKS URL<input value={jwksUrl} onChange={(event) => setJwksUrl(event.target.value)} /></label></div>;
+  }
 
-        {field("JWT Issuer", jwtIssuer, setJwtIssuer)}
-
-        {field(
-          "JWT Audience",
-          jwtAudience,
-          setJwtAudience
-        )}
-
-        {select(
-          "Signing Algorithm",
-          jwtAlgorithm,
-          setJwtAlgorithm,
-          ["RS256", "RS384", "RS512", "ES256"]
-        )}
-
-        {field(
-          "JWKS URL",
-          jwksUrl,
-          setJwksUrl
-        )}
-
-        <div className="callout">
-          <strong>Apigee policy:</strong>
-          <code>VerifyJWT</code>
-          <span>
-            Apigee validates the JWT signature and configured
-            claims such as issuer and audience.
-          </span>
-        </div>
-      </div>
-    );
+  function renderAuthPolicyIdentity(method: AuthType) {
+    return <div className="compact-policy-identity">
+      <label>Policy name<input value={authPolicyNames[method].policyName} onChange={(event) => setAuthPolicyNames((current) => ({ ...current, [method]: { ...current[method], policyName: event.target.value } }))} placeholder="Enter policy name" /></label>
+      <label>Display name<input value={authPolicyNames[method].displayName} onChange={(event) => setAuthPolicyNames((current) => ({ ...current, [method]: { ...current[method], displayName: event.target.value } }))} placeholder="Enter display name" /></label>
+    </div>;
   }
 
   function renderConsumerStep() {
     return (
       <div className="columns consumer-layout">
-        <div className="consumer-config-sections">
-        {panel(
-          <>
-            <h2>Step 3: Consumer, Security & Access Management</h2>
-            <p>
-              Configure the consumer, authentication mechanism
-              and Apigee access resources together.
-            </p>
-
-            <h3>A. Consumer Type</h3>
-
-            <div className="cards">
-              {["Internal", "External"].map((type) => (
-                <button
-                  type="button"
-                  key={type}
-                  className={
-                    consumer === type ? "card selected" : "card"
-                  }
-                  onClick={() => {
-                    setConsumer(type);
-                    setAuth(
-                      type === "Internal" ? "API Key" : "OAuth 2.0"
-                    );
-                  }}
-                >
-                  <b>{type} Consumer</b>
-                  <span>
-                    {type === "Internal"
-                      ? "Company applications and internal systems."
-                      : "Partners, customers and third-party applications."}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <h3>B. Authentication Mechanism</h3>
-
-            <p>
-              Select how Apigee should verify the identity of
-              the application calling this API.
-            </p>
-
-            <div className="cards">
-              {(consumer === "Internal"
-                ? ["API Key", "Basic Authentication"]
-                : ["OAuth 2.0", "JWT"]
-              ).map((method) => (
-                <button
-                  type="button"
-                  key={method}
-                  className={
-                    auth === method ? "card selected" : "card"
-                  }
-                  onClick={() => setAuth(method as AuthType)}
-                >
-                  <b>{method}</b>
-                  <span>
-                    {method === "API Key"
-                      ? "Verify the API key associated with a Developer App."
-                      : method === "Basic Authentication"
-                        ? "Verify username and password credentials."
-                        : method === "OAuth 2.0"
-                          ? "Validate OAuth access tokens and scopes."
-                          : "Verify signed JWT tokens and claims."}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            {renderAuthenticationConfiguration()}
-          </>
-        )}
+        <div className="panel consumer-config-sections">
+        <div><h2>Step 4: API Product & Developer App</h2><p>Choose or create the resources associated with this API.</p></div>
 
         {panel(
           <>
             <div id="product-editor">
             {sectionError?.id === "product-editor" && <p className="edit-required-message" role="alert">{sectionError.message}</p>}
             <div className="section-title-row">
-              <h3>C. API Product</h3>
+              <h3>API Product</h3>
               <button className="edit-button" type="button" onClick={() => {
                   if (isEditingProduct) {
                     if (productMode === "existing" && (!existingProduct || !productResourcePath.trim().startsWith("/"))) {
                       setProductValidationAttempted(true);
-                      setNotice("Select an existing API Product and enter an operation path beginning with /.");
+                      setNotice("");
+                      setSectionError(null);
                       return;
                     }
                     if (productMode === "new" && (!productName.trim() || !productDisplayName.trim() || !productEnvironment || !productAccess || !productApproval || !productProxy || !productResourcePath.trim())) {
@@ -1292,7 +1224,8 @@ export default function App() {
                       return;
                     }
                     if (productMode === "new" && existingProducts.some((name) => name.trim().toLowerCase() === productName.trim().toLowerCase())) {
-                      setNotice(`An API Product named "${productName}" already exists. Use a different name.`);
+                      setNotice("");
+                      setSectionError(null);
                       return;
                     }
                     setIsEditingProduct(false);
@@ -1303,7 +1236,7 @@ export default function App() {
                     setIsEditingProduct(true);
                   }
                 }}>
-                  {isEditingProduct ? "Save" : "Edit"}
+                  {isEditingProduct ? "Save" : <><Pencil size={15} aria-hidden="true" /> Edit</>}
                 </button>
             </div>
             </div>
@@ -1459,7 +1392,7 @@ export default function App() {
                 )}
                 <div className="product-settings-box proxy-settings-box">
                   {field("API Proxy *", api, () => {}, "Proxy name", "text", true)}
-                  {field("Path *", productResourcePath, setProductResourcePath, "Path", "text", !isEditingProduct)}
+                  {field("Path *", productResourcePath, setProductResourcePath, "Path", "text", !isEditingProduct, productValidationAttempted && !productResourcePath.trim().startsWith("/") ? "Enter a path beginning with /." : null)}
                   <label className="field method-picker" ref={methodsDropdownRef}>
                     <span>Methods</span>
                     <button type="button" className="method-picker-trigger" disabled={!isEditingProduct} aria-expanded={methodsDropdownOpen} onClick={() => setMethodsDropdownOpen((open) => !open)}>
@@ -1485,7 +1418,7 @@ export default function App() {
             <div id="app-editor">
             {sectionError?.id === "app-editor" && <p className="edit-required-message" role="alert">{sectionError.message}</p>}
             <div className="section-title-row">
-              <h3>D. Developer App</h3>
+              <h3>Developer App</h3>
               <button className="edit-button" type="button" onClick={() => {
                   if (isEditingApp) {
                     if (appMode === "new" && !appName.trim()) {
@@ -1493,7 +1426,8 @@ export default function App() {
                       return;
                     }
                     if (appMode === "new" && developerMode === "existing" && developerApps.some((name) => name.trim().toLowerCase() === appName.trim().toLowerCase())) {
-                      setNotice(`A Developer App named "${appName}" already exists. Use a different name.`);
+                      setNotice("");
+                      setSectionError(null);
                       return;
                     }
                     setIsEditingApp(false);
@@ -1504,7 +1438,7 @@ export default function App() {
                     setIsEditingApp(true);
                   }
                 }}>
-                  {isEditingApp ? "Save" : "Edit"}
+                  {isEditingApp ? "Save" : <><Pencil size={15} aria-hidden="true" /> Edit</>}
                 </button>
             </div>
             </div>
@@ -1522,7 +1456,6 @@ export default function App() {
             {appMode === "new" ? (
               <div className="form">
                 {isEditingApp && notice === unsavedChangesMessage && <p className="edit-required-message">Save your Developer App changes before continuing.</p>}
-                {isEditingApp && appValidationAttempted && <p className="edit-required-message">Enter an App Name.</p>}
                 {notice.includes("Developer App") && notice !== unsavedChangesMessage && <p className="edit-required-message">{notice}</p>}
                 {field("App Name *", appName, setAppName, "App name", "text", !isEditingApp, appValidationAttempted && !appName.trim() ? "Enter app name" : developerMode === "existing" && hasName(developerApps, appName) ? "This developer already has an app with this name." : null)}
                 {field("Display Name", appDisplayName, setAppDisplayName, "Display name", "text", !isEditingApp)}
@@ -1561,7 +1494,8 @@ export default function App() {
                       return;
                     }
                     if (developerMode === "new" && existingDevelopers.some((email) => email.trim().toLowerCase() === developerEmail.trim().toLowerCase())) {
-                      setNotice(`A Developer with email "${developerEmail}" already exists. Use a different email.`);
+                      setNotice("");
+                      setSectionError(null);
                       return;
                     }
                     setIsEditingDeveloper(false);
@@ -1572,7 +1506,7 @@ export default function App() {
                     setIsEditingDeveloper(true);
                   }
                 }}>
-                  {isEditingDeveloper ? "Save" : "Edit"}
+                  {isEditingDeveloper ? "Save" : <><Pencil size={15} aria-hidden="true" /> Edit</>}
                 </button>
             </div>
             </div>
@@ -1683,13 +1617,7 @@ export default function App() {
 
             <div className="callout">
               <strong>Selected mechanism</strong>
-              {auth === "API Key"
-                ? "VerifyAPIKey policy"
-                : auth === "OAuth 2.0"
-                  ? "OAuthV2 token verification"
-                  : auth === "JWT"
-                    ? "VerifyJWT policy"
-                    : "Basic credential verification flow"}
+              {securityApproach === "framework" ? "Framework configuration pending" : policyAuthMethods.join(", ") || "None selected"}
             </div>
 
             <div className="callout">
@@ -1856,7 +1784,7 @@ paths: {}`}
                           ? error.message
                           : "Unable to validate the OpenAPI document.";
                       setValidationErrors([message]);
-                      setNotice("OpenAPI validation failed. Correct the errors before continuing.");
+                      setNotice("");
                     } finally {
                       setValidating(false);
                     }
@@ -1920,17 +1848,20 @@ paths: {}`}
                         }
                         if (!/^[a-z0-9][a-z0-9-]*$/.test(api.trim()) || !display.trim() || !basePath.trim() || !version.trim() || !description.trim() || !env) {
                           setDetailsValidationAttempted(true);
-                          setNotice("Complete all required API Details fields before saving.");
+                          setNotice("");
+                          setSectionError(null);
                           return;
                         }
                         if (existingProxies.some((name) => name.trim().toLowerCase() === api.trim().toLowerCase())) {
                           setDetailsValidationAttempted(true);
-                          setNotice(`A proxy named "${api}" already exists in ${env}. Use a different proxy name.`);
+                          setNotice("");
+                          setSectionError(null);
                           return;
                         }
-                        if (resources.basePaths.some((path) => path.replace(/\/$/, "") === basePath.trim().replace(/\/$/, ""))) {
+                        if (duplicatePath) {
                           setDetailsValidationAttempted(true);
-                          setNotice(`The base path "${basePath}" is already deployed in ${env}. Use a different base path.`);
+                          setNotice("");
+                          setSectionError(null);
                           return;
                         }
                         setIsEditingDetails(false);
@@ -1941,7 +1872,7 @@ paths: {}`}
                         setIsEditingDetails(true);
                       }
                     }}>
-                      {isEditingDetails ? "Save" : "Edit details"}
+                      {isEditingDetails ? "Save" : <><Pencil size={15} aria-hidden="true" /> Edit</>}
                     </button>
                   </div>
                   <p>
@@ -2000,7 +1931,7 @@ paths: {}`}
                       setIsEditingOperations(true);
                     }
                   }}>
-                    {isEditingOperations ? "Save" : "Edit"}
+                    {isEditingOperations ? "Save" : <><Pencil size={15} aria-hidden="true" /> Edit</>}
                   </button>
                   <span className="resource-count">
                   {parsedSpec?.resources.length ?? 0} resources ·{" "}
@@ -2160,18 +2091,132 @@ paths: {}`}
           </div>
         )}
 
-        {/* STEP 3: CONSUMER AND ACCESS */}
-        {step === 2 && renderConsumerStep()}
+        {/* STEP 3: SECURITY APPROACH */}
+        <div className="security-step-workspace" hidden={step !== 2}>
+        {step === 2 && <div className={`security-step-layout ${securityApproach === "policies" ? "policies-selected" : ""}`}>{panel(
+          <div id="security-editor">
+            <div className="section-title-row">
+              <h2>Step 3: Framework or Policies</h2>
+              {securityApproach && <button type="button" className="edit-button" onClick={() => { if (securityApproach === "framework") setFrameworkEditorEnabled((editing) => !editing); else setPolicyEditorEnabled((editing) => !editing); setSectionError(null); }}>{(securityApproach === "framework" ? frameworkEditorEnabled : policyEditorEnabled) ? "Save" : <><Pencil size={15} aria-hidden="true" /> Edit</>}</button>}
+            </div>
+            <p>Choose how to configure security and traffic management.</p>
+            {sectionError?.id === "security-editor" && <p className="edit-required-message" role="alert">{sectionError.message}</p>}
+            <div className="choose security-approach-choices">
+              <button type="button" aria-pressed={securityApproach === "framework"} className={securityApproach === "framework" ? "picked" : ""} onClick={() => { setSecurityApproach("framework"); setSectionError(null); }}>Framework</button>
+              <button type="button" aria-pressed={securityApproach === "policies"} className={securityApproach === "policies" ? "picked" : ""} onClick={() => { setSecurityApproach("policies"); setSectionError(null); }}>Policies</button>
+            </div>
+            {securityApproach === "framework" && <div className="security-approach-content framework-approach-content">
+              <fieldset className="policy-edit-fields" disabled={!frameworkEditorEnabled}>
+              <div className="consumer-type-box authentication-rules-box">
+                <h3>Authentication Rules</h3>
+                <p>Choose an authentication method for each API operation.</p>
+                {frameworkOperations.length > 0 ? <>
+                  <div className="authentication-rules-bulk"><label className="field"><span>Apply to all operations</span><select value={frameworkBulkAuth} onChange={(event) => setFrameworkBulkAuth(event.target.value as "" | "none" | AuthType)}><option value="">Select authentication</option><option value="none">None</option>{(["API Key", "Basic Authentication", "OAuth 2.0", "JWT"] as AuthType[]).map((method) => <option key={method} value={method}>{method}</option>)}</select></label><button type="button" className="primary authentication-apply-button" disabled={!frameworkBulkAuth} onClick={() => { if (!frameworkBulkAuth) return; setFrameworkRules((current) => { const next = { ...current }; frameworkOperations.forEach(({ method, path }) => { if (frameworkBulkAuth === "none") delete next[ruleKey(method, path)]; else next[ruleKey(method, path)] = frameworkBulkAuth; }); return next; }); }}>Apply to all</button></div>
+                  <div className="authentication-rules-list">{frameworkOperations.map(({ method, path }) => <div className="authentication-rule" key={ruleKey(method, path)}><span className="authentication-rule-method" data-method={method}>{method}</span><span className="authentication-rule-path">{path}</span><label className="authentication-rule-select"><span>Authentication</span><select aria-label={`Authentication for ${method} ${path}`} value={frameworkRules[ruleKey(method, path)] ?? ""} onChange={(event) => { const value = event.target.value as "" | AuthType; setFrameworkRules((current) => { const next = { ...current }; if (value) next[ruleKey(method, path)] = value; else delete next[ruleKey(method, path)]; return next; }); }}><option value="">Select authentication</option>{(["API Key", "Basic Authentication", "OAuth 2.0", "JWT"] as AuthType[]).map((option) => <option key={option} value={option}>{option}</option>)}</select></label></div>)}</div>
+                </> : <p>No enabled API operations are available.</p>}
+              </div>
+              <div className={`compact-policy-row framework-option${frameworkTrafficEnabled ? " is-selected" : ""}`}>
+              <div className="compact-policy-summary"><label className="compact-policy-check shared-flow-toggle"><input type="checkbox" role="switch" checked={frameworkTrafficEnabled} onChange={(event) => setFrameworkTrafficEnabled(event.target.checked)} /><span className="framework-toggle-track" aria-hidden="true" /><span><strong>Traffic Management</strong><small>Configure quota and spike arrest limits.</small></span></label></div>
+              {frameworkTrafficEnabled && <div className="framework-option-fields traffic-settings">
+                <h4>Quota</h4><div className="form">
+                {field("Quota limit", frameworkQuota, setFrameworkQuota, "Quota limit", "number")}
+                {field("Time interval", frameworkQuotaInterval, setFrameworkQuotaInterval, "Time interval", "number")}
+                {select("Quota period", frameworkQuotaUnit, setFrameworkQuotaUnit, ["minute", "hour", "day", "week", "month"])}
+                </div>
+                <hr /><h4>Spike Arrest</h4><div className="form">
+                {field("Spike arrest rate", frameworkSpike, setFrameworkSpike, "Spike arrest rate", "number")}
+                {select("Spike arrest period", frameworkSpikeUnit, setFrameworkSpikeUnit, ["second", "minute"])}
+                </div>
+              </div>}
+              </div>
+              <div className={`compact-policy-row framework-option${frameworkCors ? " is-selected" : ""}`}>
+              <div className="compact-policy-summary"><label className="compact-policy-check shared-flow-toggle"><input type="checkbox" role="switch" checked={frameworkCors} onChange={(event) => setFrameworkCors(event.target.checked)} /><span className="framework-toggle-track" aria-hidden="true" /><span><strong>CORS</strong><small>Enable cross-origin requests for this API.</small></span></label></div>
+              {frameworkCors && <div className="form framework-option-fields">
+                {field("Allowed origins", frameworkCorsOrigins, setFrameworkCorsOrigins, "Allowed origins")}
+                {field("Allowed methods", frameworkCorsMethods, setFrameworkCorsMethods, "Allowed methods")}
+                {field("Allowed headers", frameworkCorsHeaders, setFrameworkCorsHeaders, "Allowed headers")}
+                <label><input type="checkbox" checked={frameworkCorsCredentials} onChange={(event) => setFrameworkCorsCredentials(event.target.checked)} /> Allow credentials</label>
+              </div>}
+              </div>
+              </fieldset>
+            </div>}
+            {securityApproach === "policies" && <div className="security-approach-content">
+              <h3 className="policy-category-heading">Security</h3>
+              <fieldset className="policy-edit-fields" disabled={!policyEditorEnabled}>
+                <div className="authentication-policy-list">
+                  {([
+                    { method: "API Key", description: "Verify an API key associated with a developer app." },
+                    { method: "OAuth 2.0", description: "Validate OAuth access tokens and scopes." },
+                    { method: "JWT", description: "Verify signed JSON Web Tokens and their claims." },
+                    { method: "Basic Authentication", description: "Handle Basic credentials with a verification service." },
+                  ] as { method: AuthType; description: string }[]).map(({ method, description }) => (
+                    <div className={`compact-policy-row${policyAuthMethods.includes(method) ? " is-selected" : ""}`} key={method}>
+                      <div className="compact-policy-summary">
+                        <label className="compact-policy-check">
+                          <input type="checkbox" aria-label={method} checked={policyAuthMethods.includes(method)} onChange={(event) => { const checked = event.target.checked; setPolicyAuthMethods((current) => checked ? [...current, method] : current.filter((item) => item !== method)); setExpandedAuthPolicies((current) => checked ? [...current.filter((item) => item !== method), method] : current.filter((item) => item !== method)); }} />
+                          <span><strong>{method === "JWT" ? "Verify JWT" : method}</strong><small>{description}</small></span>
+                        </label>
+                        {policyAuthMethods.includes(method) && <button type="button" className="compact-policy-toggle" aria-label={`${expandedAuthPolicies.includes(method) ? "Collapse" : "Expand"} ${method} configuration`} aria-expanded={expandedAuthPolicies.includes(method)} onClick={() => setExpandedAuthPolicies((current) => current.includes(method) ? current.filter((item) => item !== method) : [...current, method])}><span className={`dropdown-caret policy-toggle-caret ${expandedAuthPolicies.includes(method) ? "is-open" : ""}`} aria-hidden="true" /></button>}
+                      </div>
+                      {policyAuthMethods.includes(method) && expandedAuthPolicies.includes(method) && <div className="compact-policy-config">{renderAuthPolicyIdentity(method)}{renderAuthenticationConfiguration(method)}</div>}
+                    </div>
+                  ))}
+                </div>
+              </fieldset>
+            </div>}
+            <div ref={setPolicyEditorContainer} />
+          </div>
+        )}
+          <div className="security-sidebar">{panel(
+            <div className="security-live-summary" aria-live="polite">
+              <h3>Summary</h3>
+              {!securityApproach ? <p>Choose Framework or Policies to see your selections.</p> : <dl>
+                <dt>Approach</dt><dd>{securityApproach === "framework" ? "Framework" : "Policies"}</dd>
+                <dt>Authentication</dt><dd>{securityApproach === "framework" ? `${frameworkConfiguredRules.length} of ${frameworkOperations.length} operations configured` : policyAuthMethods.join(", ") || "None selected"}</dd>
+                {securityApproach === "framework" ? <>
+                  <dt>Quota</dt><dd>{frameworkTrafficEnabled && frameworkQuota ? `${frameworkQuota} per ${frameworkQuotaUnit}` : "Not set"}</dd>
+                  <dt>Spike arrest</dt><dd>{frameworkTrafficEnabled && frameworkSpike ? `${frameworkSpike} per ${frameworkSpikeUnit}` : "Not set"}</dd>
+                  <dt>CORS</dt><dd>{frameworkCors ? "Selected" : "Not selected"}</dd>
+                </> : <>
+                  <dt>Quota</dt><dd>{policyConfig.quota?.enabled ? "Selected" : "Not selected"}</dd>
+                  <dt>Spike arrest</dt><dd>{policyConfig.spikeArrest?.enabled ? "Selected" : "Not selected"}</dd>
+                  <dt>CORS</dt><dd>{policyConfig.cors?.enabled ? "Selected" : "Not selected"}</dd>
+                  <dt>JSON threat protection</dt><dd>{policyConfig.jsonThreatProtection?.enabled ? "Selected" : "Not selected"}</dd>
+                </>}
+                <dt>Shared flows</dt><dd>{policyConfig.sharedFlows?.length ?? 0} selected</dd>
+              </dl>}
+            </div>, "aside"
+          )}<div className="security-preview-container" ref={setPreviewContainer} /></div>
+        </div>}
 
-        {/* STEP 4: TARGET */}
-        {step === 3 && (
+        <div hidden={step !== 2 || !securityApproach}>
+          <PolicyBuilder
+            sharedFlowsByEnvironment={resources.sharedFlows}
+            environment={env}
+            editing={securityApproach === "policies" ? policyEditorEnabled : frameworkEditorEnabled}
+            showPolicies={securityApproach === "policies"}
+            previewContainer={previewContainer}
+            editorContainer={policyEditorContainer}
+            initialValues={policyConfig}
+            onChange={setPolicyConfig}
+            onEditingChange={(editing) => { setIsEditingPolicies(editing); }}
+            needsSaveAttention={sectionError?.id === "policies-editor"}
+          />
+        </div>
+        </div>
+
+        {/* STEP 4: PRODUCT AND DEVELOPER APP */}
+        {step === 3 && renderConsumerStep()}
+
+        {/* STEP 5: TARGET */}
+        {step === 4 && (
           <div className="columns">
             {panel(
               <>
                 <div id="target-editor">
                 {sectionError?.id === "target-editor" && <p className="edit-required-message" role="alert">{sectionError.message}</p>}
                 <div className="section-title-row">
-                  <h2>Step 4: Target & Backend Configuration</h2>
+                  <h2>Step 5: Target & Backend Configuration</h2>
                   <button className="edit-button" type="button" onClick={() => {
                       if (isEditingTarget) {
                         if (targetMode === "new" && (!newTarget.trim() || !backend.trim() || !targetPort.trim() || !targetProtocol)) {
@@ -2179,7 +2224,8 @@ paths: {}`}
                           return;
                         }
                         if (targetMode === "new" && targets.some((name) => name.trim().toLowerCase() === newTarget.trim().toLowerCase())) {
-                          setNotice(`A Target Server named "${newTarget}" already exists in ${env}. Use a different name.`);
+                          setNotice("");
+                          setSectionError(null);
                           return;
                         }
                         setIsEditingTarget(false);
@@ -2190,7 +2236,7 @@ paths: {}`}
                         setIsEditingTarget(true);
                       }
                     }}>
-                      {isEditingTarget ? "Save" : "Edit"}
+                      {isEditingTarget ? "Save" : <><Pencil size={15} aria-hidden="true" /> Edit</>}
                     </button>
                 </div>
                 </div>
@@ -2290,20 +2336,6 @@ paths: {}`}
           </div>
         )}
 
-        {/* STEP 5: POLICIES */}
-        {step === 4 && (
-          <PolicyBuilder
-            sharedFlowsByEnvironment={resources.sharedFlows}
-            environment={env}
-            onChange={setPolicyConfig}
-            onEditingChange={(editing) => {
-              setIsEditingPolicies(editing);
-              if (!editing) { setNotice(""); setSectionError(null); }
-            }}
-            needsSaveAttention={sectionError?.id === "policies-editor"}
-          />
-        )}
-
         {/* STEP 6: REVIEW */}
         {step === 5 && (
           <div className="columns">
@@ -2335,11 +2367,17 @@ paths: {}`}
 
                 <h3>Consumer & Authentication</h3>
                 <dl>
-                  <dt>Consumer</dt>
-                  <dd>{consumer}</dd>
+                  <dt>Approach</dt>
+                  <dd>{securityApproach === "framework" ? "Framework" : "Policies"}</dd>
+
+                  {securityApproach === "framework" && <>
+                  <dt>Quota</dt><dd>{frameworkTrafficEnabled && frameworkQuota ? `${frameworkQuota} per ${frameworkQuotaUnit}` : "Not set"}</dd>
+                  <dt>Spike arrest</dt><dd>{frameworkTrafficEnabled && frameworkSpike ? `${frameworkSpike} per ${frameworkSpikeUnit}` : "Not set"}</dd>
+                  <dt>CORS framework</dt><dd>{frameworkCors ? "Selected" : "Not selected"}</dd>
+                  </>}
 
                   <dt>Authentication</dt>
-                  <dd>{auth}</dd>
+                  <dd>{securityApproach === "framework" ? `${frameworkConfiguredRules.length} of ${frameworkOperations.length} operations configured` : policyAuthMethods.join(", ") || "None selected"}</dd>
 
                   <dt>API Product</dt>
                   <dd>
@@ -2361,9 +2399,9 @@ paths: {}`}
                   </dd>
                 </dl>
 
-                <h3>Authentication Configuration</h3>
+                {securityApproach === "policies" && <><h3>Authentication Configuration</h3>
 
-                {auth === "API Key" && (
+                {policyAuthMethods.includes("API Key") && (
                   <dl>
                     <dt>Header</dt>
                     <dd>{apiKeyHeader}</dd>
@@ -2372,7 +2410,7 @@ paths: {}`}
                   </dl>
                 )}
 
-                {auth === "Basic Authentication" && (
+                {policyAuthMethods.includes("Basic Authentication") && (
                   <dl>
                     <dt>Verification endpoint</dt>
                     <dd>{basicAuthService}</dd>
@@ -2381,7 +2419,7 @@ paths: {}`}
                   </dl>
                 )}
 
-                {auth === "OAuth 2.0" && (
+                {policyAuthMethods.includes("OAuth 2.0") && (
                   <dl>
                     <dt>Grant type</dt>
                     <dd>{oauthGrant}</dd>
@@ -2392,7 +2430,7 @@ paths: {}`}
                   </dl>
                 )}
 
-                {auth === "JWT" && (
+                {policyAuthMethods.includes("JWT") && (
                   <dl>
                     <dt>Issuer</dt>
                     <dd>{jwtIssuer}</dd>
@@ -2404,6 +2442,7 @@ paths: {}`}
                     <dd>{jwksUrl}</dd>
                   </dl>
                 )}
+                </>}
 
                 <h3>Target Configuration</h3>
                 <dl>
@@ -2415,7 +2454,7 @@ paths: {}`}
                   <dd>{targetMode}</dd>
                 </dl>
 
-                <h3>Policies & Shared Flows</h3>
+                {securityApproach === "policies" && <><h3>Policies & Shared Flows</h3>
                 <dl>
                   <dt>Quota</dt>
                   <dd>
@@ -2447,9 +2486,10 @@ paths: {}`}
 
                   <dt>Shared Flows</dt>
                   <dd>
-                    {policyConfig.sharedFlows?.join(", ") || "None"}
+                    {policyConfig.sharedFlows?.map((flow: { name?: string } | string) => typeof flow === "string" ? flow : flow.name).filter(Boolean).join(", ") || "None"}
                   </dd>
                 </dl>
+                </>}
               </>
             )}
 
