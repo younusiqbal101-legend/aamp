@@ -23,9 +23,9 @@ export function wizardPayload(overrides: Record<string, unknown> = {}) {
     authType: "API Key",
     authConfig: { header: "x-api-key" },
     product: { mode: "new", name: "shipment-product", displayName: "Shipment API Product" },
-    developer: { mode: "new", name: "logistics-partner", email: "logistics@example.com" },
+    developer: { mode: "new", name: "logistics-partner", firstName: "Logistics", lastName: "Partner", email: "logistics@example.com" },
     developerApp: { mode: "new", name: "shipment-partner-app" },
-    target: { mode: "new", name: "shipment-backend", url: "https://mocktarget.apigee.net" },
+    target: { mode: "new", name: "shipment-backend", host: "mocktarget.apigee.net", port: "443", protocol: "HTTPS", sslEnabled: true },
     policies: {
       quota: { enabled: true, policyName: "Quota-Default", displayName: "Quota", limit: 1000, timeUnit: "day", identifier: "Developer App" },
       spikeArrest: { enabled: true, policyName: "SpikeArrest-Default", displayName: "Spike Arrest", rate: 100, timeUnit: "pm" },

@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import { parseOpenApiSpec } from "../openApiParser";
 import type { RequestPayload } from "../types";
+import { frameworkNames, frameworkPlan } from "./framework";
 
 /* ---------- small helpers ---------- */
 
@@ -75,7 +76,12 @@ export interface BuiltBundle {
 export async function buildProxyBundle(
   payload: RequestPayload
 ): Promise<BuiltBundle> {
-  if (!SUPPORTED_AUTH.includes(payload.authType)) {
+  const framework = frameworkPlan(payload);
+  const security = payload.policies.wizardSecurity as { approach?: string; authMethods?: unknown } | undefined;
+  if (security?.approach === "policies" && (!Array.isArray(security.authMethods) || security.authMethods.length !== 1 || security.authMethods[0] !== "API Key")) {
+    throw new Error("Only a single API Key authentication policy is supported for provisioning.");
+  }
+  if (!framework && !SUPPORTED_AUTH.includes(payload.authType)) {
     throw new Error(
       `Authentication "${payload.authType}" cannot be generated yet. ` +
         `Supported for real provisioning: ${SUPPORTED_AUTH.join(", ")}.`
@@ -102,13 +108,13 @@ export async function buildProxyBundle(
   const spike = rec(policies.spikeArrest);
   const threat = rec(policies.jsonThreatProtection);
   const cors = rec(policies.cors);
-  const corsOn = cors.enabled === true;
+  const corsOn = !framework && cors.enabled === true;
 
   // CORS pre-flight (OPTIONS) must not be blocked by auth / quota.
   const skipOptions = corsOn ? '(request.verb != "OPTIONS")' : undefined;
 
   /* Spike Arrest */
-  if (spike.enabled === true) {
+  if (!framework && spike.enabled === true) {
     const name = safeName(txt(spike.policyName, "SpikeArrest-Default"));
     const unit = spike.timeUnit === "ps" ? "ps" : "pm";
     addPolicy(
@@ -125,17 +131,35 @@ export async function buildProxyBundle(
   if (!/^[A-Za-z0-9-]+$/.test(header)) {
     throw new Error(`Invalid API key header name "${header}".`);
   }
-  const verifyName = "Verify-API-Key";
-  addPolicy(
+  const authPolicyNames = rec(rec(policies.wizardSecurity).authPolicyNames);
+  const apiKeyPolicy = rec(authPolicyNames["API Key"]);
+  const verifyName = safeName(txt(apiKeyPolicy.policyName, "Verify-API-Key"));
+  if (!framework) addPolicy(
     verifyName,
-    `<VerifyAPIKey continueOnError="false" enabled="true" name="${verifyName}">` +
-      `<DisplayName>Verify API Key</DisplayName>` +
+    `<VerifyAPIKey continueOnError="false" enabled="true" name="${esc(verifyName)}">` +
+      `<DisplayName>${esc(txt(apiKeyPolicy.displayName, "Verify API Key"))}</DisplayName>` +
       `<APIKey ref="request.header.${esc(header)}"/></VerifyAPIKey>`
   );
-  loc.proxyReqPre.push({ name: verifyName, condition: skipOptions });
+  if (!framework) loc.proxyReqPre.push({ name: verifyName, condition: skipOptions });
+
+  if (framework) {
+    const names = frameworkNames();
+    const addFrameworkCallout = (name: string, flow: string) => {
+      addPolicy(name, `<FlowCallout continueOnError="false" enabled="true" name="${esc(name)}"><SharedFlowBundle>${esc(flow)}</SharedFlowBundle></FlowCallout>`);
+      loc.proxyReqPre.push({ name });
+    };
+    if (framework.corsEnabled) addFrameworkCallout("FC-Framework-CORS", names.cors.flow);
+    if (framework.trafficEnabled) addFrameworkCallout("FC-Framework-Spike-Arrest", names.spike.flow);
+    addFrameworkCallout("FC-Framework-Authentication", names.authentication.flow);
+    if (framework.trafficEnabled) {
+      addPolicy("AM-Framework-Client-Id", `<AssignMessage continueOnError="false" enabled="true" name="AM-Framework-Client-Id"><AssignVariable><Name>client_id</Name><Ref>${esc(names.authentication.clientIdVariable)}</Ref></AssignVariable><IgnoreUnresolvedVariables>false</IgnoreUnresolvedVariables></AssignMessage>`);
+      loc.proxyReqPre.push({ name: "AM-Framework-Client-Id" });
+      addFrameworkCallout("FC-Framework-Quota", names.quota.flow);
+    }
+  }
 
   /* Quota */
-  if (quota.enabled === true) {
+  if (!framework && quota.enabled === true) {
     const name = safeName(txt(quota.policyName, "Quota-Default"));
     const unit = ["minute", "hour", "day"].includes(String(quota.timeUnit))
       ? String(quota.timeUnit)
@@ -158,7 +182,7 @@ export async function buildProxyBundle(
   }
 
   /* JSON Threat Protection (only meaningful with a body) */
-  if (threat.enabled === true) {
+  if (!framework && threat.enabled === true) {
     const name = safeName(txt(threat.policyName, "JSON-Threat-Protection"));
     addPolicy(
       name,
@@ -182,6 +206,7 @@ export async function buildProxyBundle(
     const sf = typeof item === "string" ? { name: item } : rec(item);
     const sfName = txt(sf.name);
     if (!sfName) continue;
+    if (framework?.flows.includes(sfName)) throw new Error(`Shared flow "${sfName}" is already attached as a framework.`);
     const callout = safeName(txt(sf.calloutPolicyName, `FC-${sfName}`));
     addPolicy(
       callout,
